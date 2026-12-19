@@ -54,7 +54,13 @@ app.post('/api/payments/complete', async (req, res) => {
     res.status(500).json({ error: 'Payment completion failed', details: error.message });
   }
 });
-
+app.post('/api/admin/login', (req, res) => {
+  if (req.body.pin === process.env.ADMIN_PIN) {
+    res.json({ success: true });
+  } else {
+    res.status(401).json({ success: false });
+  }
+});
 app.listen(PORT, () => {
   console.log(`Server running on port ${PORT}`);
 });
