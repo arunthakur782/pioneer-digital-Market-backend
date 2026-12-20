@@ -34,24 +34,28 @@ function signAdminToken() {
   return `${payload}.${sig}`;
 }
 
-function verifyAdminToken(req, res, next) {
+function isValidAdminRequest(req) {
   const authHeader = req.headers.authorization || "";
   const token = authHeader.startsWith("Bearer ") ? authHeader.slice(7) : "";
-  if (!token || !token.includes(".")) return res.status(401).json({ error: "Unauthorized" });
+  if (!token || !token.includes(".")) return false;
 
   const [payload, sig] = token.split(".");
   const expectedSig = crypto.createHmac("sha256", SESSION_SECRET).update(payload).digest("base64url");
-  if (sig !== expectedSig) return res.status(401).json({ error: "Invalid token" });
+  if (sig !== expectedSig) return false;
 
   try {
     const data = JSON.parse(Buffer.from(payload, "base64url").toString());
-    if (data.role !== "admin" || data.exp < Date.now()) {
-      return res.status(401).json({ error: "Token expired" });
-    }
-    next();
+    return data.role === "admin" && data.exp >= Date.now();
   } catch {
-    return res.status(401).json({ error: "Malformed token" });
+    return false;
   }
+}
+
+function verifyAdminToken(req, res, next) {
+  if (!isValidAdminRequest(req)) {
+    return res.status(401).json({ error: "Unauthorized or expired token" });
+  }
+  next();
 }
 
 app.get("/", (req, res) => {
@@ -145,7 +149,7 @@ app.post("/api/payments/complete", async (req, res) => {
 
 app.post("/api/items/:id/download", async (req, res) => {
   const itemId = req.params.id;
-  const { username, isAdmin } = req.body || {};
+  const { username } = req.body || {};
   if (!db) return res.status(404).json({ error: "Database not configured" });
 
   try {
@@ -154,8 +158,12 @@ app.post("/api/items/:id/download", async (req, res) => {
 
     const item = itemSnap.data();
     const isFree = Boolean(item.isFree || Number(item.price) === 0 || item.cat === "Free");
+    const isVerifiedAdmin = isValidAdminRequest(req);
 
-    if (!isFree && !isAdmin && username) {
+    if (!isFree && !isVerifiedAdmin) {
+      if (!username) {
+        return res.status(403).json({ error: "Purchase required" });
+      }
       const orderSnap = await db.collection("orders")
         .where("itemId", "==", itemId)
         .where("buyer", "==", username)
