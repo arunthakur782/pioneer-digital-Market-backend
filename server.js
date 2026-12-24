@@ -29,8 +29,13 @@ try {
 }
 
 function signAdminToken() {
-  const payload = Buffer.from(JSON.stringify({ role: "admin", exp: Date.now() + 12 * 60 * 60 * 1000 })).toString("base64url");
-  const sig = crypto.createHmac("sha256", SESSION_SECRET).update(payload).digest("base64url");
+  const payload = Buffer.from(
+    JSON.stringify({ role: "admin", exp: Date.now() + 12 * 60 * 60 * 1000 })
+  ).toString("base64url");
+  const sig = crypto
+    .createHmac("sha256", SESSION_SECRET)
+    .update(payload)
+    .digest("base64url");
   return `${payload}.${sig}`;
 }
 
@@ -40,7 +45,10 @@ function isValidAdminRequest(req) {
   if (!token || !token.includes(".")) return false;
 
   const [payload, sig] = token.split(".");
-  const expectedSig = crypto.createHmac("sha256", SESSION_SECRET).update(payload).digest("base64url");
+  const expectedSig = crypto
+    .createHmac("sha256", SESSION_SECRET)
+    .update(payload)
+    .digest("base64url");
   if (sig !== expectedSig) return false;
 
   try {
@@ -72,12 +80,14 @@ app.post("/api/admin/login", (req, res) => {
 });
 
 app.delete("/api/admin/items/:id", verifyAdminToken, async (req, res) => {
+  if (!db) {
+    return res.status(500).json({ error: "Database not configured" });
+  }
+
   try {
     const itemId = req.params.id;
-    if (db) {
-      await db.collection("items").doc(itemId).delete();
-      await db.collection("itemSecrets").doc(itemId).delete();
-    }
+    await db.collection("items").doc(itemId).delete();
+    await db.collection("itemSecrets").doc(itemId).delete();
     res.json({ success: true, deletedId: itemId });
   } catch (err) {
     console.error("Delete item error:", err.message);
@@ -103,8 +113,20 @@ app.post("/api/payments/approve", async (req, res) => {
 });
 
 app.post("/api/payments/complete", async (req, res) => {
-  const { paymentId, txid, itemId, title, seller, buyer, amount, commissionPct, coupon } = req.body || {};
-  if (!paymentId || !txid) return res.status(400).json({ error: "Missing paymentId or txid" });
+  const {
+    paymentId,
+    txid,
+    itemId,
+    title,
+    seller,
+    buyer,
+    amount,
+    commissionPct,
+    coupon
+  } = req.body || {};
+  if (!paymentId || !txid) {
+    return res.status(400).json({ error: "Missing paymentId or txid" });
+  }
 
   try {
     const response = await axios.post(
@@ -120,19 +142,25 @@ app.post("/api/payments/complete", async (req, res) => {
       const comm = (amt * pct) / 100;
       const net = amt - comm;
 
-      await db.collection("orders").doc(paymentId).set({
-        itemId,
-        title: title || "",
-        seller: seller || "",
-        buyer: buyer || "",
-        amount: amt,
-        commission: comm,
-        netAmount: net,
-        coupon: coupon || "",
-        txid,
-        paymentId,
-        createdAt: Date.now()
-      }, { merge: true });
+      await db
+        .collection("orders")
+        .doc(paymentId)
+        .set(
+          {
+            itemId,
+            title: title || "",
+            seller: seller || "",
+            buyer: buyer || "",
+            amount: amt,
+            commission: comm,
+            netAmount: net,
+            coupon: coupon || "",
+            txid,
+            paymentId,
+            createdAt: Date.now()
+          },
+          { merge: true }
+        );
 
       const secretSnap = await db.collection("itemSecrets").doc(itemId).get();
       if (secretSnap.exists) {
@@ -154,17 +182,22 @@ app.post("/api/items/:id/download", async (req, res) => {
 
   try {
     const itemSnap = await db.collection("items").doc(itemId).get();
-    if (!itemSnap.exists) return res.status(404).json({ error: "Product not found" });
+    if (!itemSnap.exists) {
+      return res.status(404).json({ error: "Product not found" });
+    }
 
     const item = itemSnap.data();
-    const isFree = Boolean(item.isFree || Number(item.price) === 0 || item.cat === "Free");
+    const isFree = Boolean(
+      item.isFree || Number(item.price) === 0 || item.cat === "Free"
+    );
     const isVerifiedAdmin = isValidAdminRequest(req);
 
     if (!isFree && !isVerifiedAdmin) {
       if (!username) {
         return res.status(403).json({ error: "Purchase required" });
       }
-      const orderSnap = await db.collection("orders")
+      const orderSnap = await db
+        .collection("orders")
         .where("itemId", "==", itemId)
         .where("buyer", "==", username)
         .limit(1)
@@ -175,7 +208,9 @@ app.post("/api/items/:id/download", async (req, res) => {
     }
 
     const secretSnap = await db.collection("itemSecrets").doc(itemId).get();
-    if (!secretSnap.exists) return res.status(404).json({ error: "Download link not found" });
+    if (!secretSnap.exists) {
+      return res.status(404).json({ error: "Download link not found" });
+    }
 
     res.json({ success: true, fileUrl: secretSnap.data().fileUrl || "" });
   } catch (err) {
